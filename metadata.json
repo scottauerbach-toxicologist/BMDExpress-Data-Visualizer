@@ -1,0 +1,5 @@
+{
+  "name": "Direction Adjusted Inverse Rank Analyzer",
+  "description": "A specialized scientific tool for processing multi-experiment gene data, calculating inverse ranks for Fold Change and BMD with direction-based adjustments.",
+  "requestFramePermissions": []
+}
