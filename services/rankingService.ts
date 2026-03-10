@@ -21,18 +21,20 @@ export const processRanking = (
     const experimentRows = groups[experimentName];
 
     // Prepare data with parsed numbers and normalized direction strings
-    const processedRows = experimentRows.map(row => {
-      const fcRaw = row[mappings.foldChange];
-      const bmdRaw = row[mappings.bmd];
-      return {
-        ...row,
-        experiment: experimentName,
-        gene: String(row[mappings.gene]).trim(),
-        foldChange: parseFloat(String(fcRaw)) || 0,
-        bmd: parseFloat(String(bmdRaw)) || 0,
-        direction: String(row[mappings.direction] || '').toUpperCase().trim(),
-      };
-    });
+    const processedRows = experimentRows
+      .map(row => {
+        const fcRaw = row[mappings.foldChange];
+        const bmdRaw = row[mappings.bmd];
+        return {
+          ...row,
+          experiment: experimentName,
+          gene: String(row[mappings.gene]).trim(),
+          foldChange: parseFloat(String(fcRaw)) || 0,
+          bmd: parseFloat(String(bmdRaw)) || 0,
+          direction: String(row[mappings.direction] || '').toUpperCase().trim(),
+        };
+      })
+      .filter(row => row.direction !== 'CONFLICT');
 
     // --- FOLD CHANGE RANKING ---
     // Sort by absolute Fold Change descending (most changed first)

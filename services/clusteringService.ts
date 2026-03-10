@@ -149,9 +149,21 @@ export const performClustering = (data: number[][]): { root: ClusterNode; order:
 
 export const assignClusters = (node: ClusterNode, height: number): number => {
   let clusterCount = 0;
+  
+  // Reset all clusterIds first
+  const reset = (n: ClusterNode) => {
+    n.clusterId = undefined;
+    if (n.left) reset(n.left);
+    if (n.right) reset(n.right);
+  };
+  reset(node);
+
+  if (height <= 0) return 0;
+
   const traverse = (n: ClusterNode, parentClusterId?: number) => {
     let currentClusterId = parentClusterId;
-    if (currentClusterId === undefined && height > 0 && n.distance <= height) {
+    // If we haven't found a cluster root yet, and this node is below or at the cut height
+    if (currentClusterId === undefined && n.distance <= height) {
       currentClusterId = clusterCount++;
     }
     n.clusterId = currentClusterId;
@@ -160,7 +172,9 @@ export const assignClusters = (node: ClusterNode, height: number): number => {
   };
   traverse(node);
   
-  // Logic B: Assign unique IDs to singletons (leaves without a cluster)
+  // Logic B: Assign unique IDs to singletons only if they are not already in a cluster
+  // and only if height is greater than 0. 
+  // Actually, if height is > 0, we want every leaf to have a clusterId.
   const assignSingletons = (n: ClusterNode) => {
     if (!n.left && !n.right) {
       if (n.clusterId === undefined) {
@@ -270,6 +284,10 @@ export const getClusteringResult = (
   rows: string[],
   cols: string[]
 ) => {
+  if (rows.length === 0 || cols.length === 0) {
+    return null;
+  }
+
   const data: number[][] = rows.map((r) =>
     cols.map((c) => {
       const val = matrix[r]?.[c];
