@@ -21,7 +21,7 @@ export const processRanking = (
     const experimentRows = groups[experimentName];
 
     // Prepare data with parsed numbers and normalized direction strings
-    const processedRows = experimentRows
+    let processedRows = experimentRows
       .map(row => {
         const fcRaw = row[mappings.foldChange];
         const bmdRaw = row[mappings.bmd];
@@ -35,6 +35,11 @@ export const processRanking = (
         };
       })
       .filter(row => row.direction !== 'CONFLICT');
+
+    // Apply Fold Change Threshold filtering if specified
+    if (params.fcThreshold !== undefined && params.fcThreshold > 0) {
+      processedRows = processedRows.filter(row => Math.abs(row.foldChange) >= params.fcThreshold!);
+    }
 
     // --- FOLD CHANGE RANKING ---
     // Sort by absolute Fold Change descending (most changed first)

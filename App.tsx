@@ -5,6 +5,7 @@ import {
   Download, 
   Move, 
   Settings2, 
+  SlidersHorizontal,
   Search, 
   X, 
   ChevronRight, 
@@ -22,17 +23,18 @@ import {
   BrainCircuit,
   Loader2,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Eye
 } from 'lucide-react';
 import { RawRow, ColumnMapping, RankedResult, Species } from './types';
 import { processRanking } from './services/rankingService';
 import { getClusteringResult, ClusterNode, assignClusters } from './services/clusteringService';
+import { ConsensusVisualizer } from './src/components/ConsensusVisualizer';
 import { translateToHuman, getHumanSymbol } from './services/speciesService';
 import { fetchGeneDescription } from './services/geneInfoService';
 import { UMAP } from 'umap-js';
 import { GoogleGenAI } from "@google/genai";
 import ReactMarkdown from 'react-markdown';
-import { jsPDF } from 'jspdf';
 
 const CELL_SIZE = 32;
 const DENDRO_SIZE = 80;
@@ -44,12 +46,6 @@ const CLUSTER_COLORS = [
   '#6366f1', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', 
   '#ef4444', '#06b6d4', '#84cc16', '#f97316', '#3b82f6'
 ];
-
-const truncateText = (text: string, maxLen: number | 'All') => {
-  if (maxLen === 'All' || !maxLen) return text;
-  if (text.length <= maxLen) return text;
-  return text.substring(0, maxLen) + '...';
-};
 
 const parseData = (text: string, headerIndex: number = 0): { headers: string[], rows: RawRow[] } => {
   const allLines = text.split(/\r?\n/);
@@ -152,63 +148,6 @@ const exportToPNG = (svgElement: SVGSVGElement | null, filename: string) => {
     link.href = pngUrl;
     link.download = filename;
     link.click();
-    URL.revokeObjectURL(url);
-  };
-  img.src = url;
-};
-
-const exportToPDF = (svgElement: SVGSVGElement | null, filename: string) => {
-  if (!svgElement) return;
-  const scale = 3.0; // 300 DPI equivalent
-  
-  const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
-  
-  const inlineStyles = (source: Element, target: Element) => {
-    const computed = window.getComputedStyle(source);
-    let styleString = "";
-    for (const key of Array.from(computed)) {
-      styleString += `${key}:${computed.getPropertyValue(key)};`;
-    }
-    target.setAttribute("style", styleString);
-    for (let i = 0; i < source.children.length; i++) {
-      inlineStyles(source.children[i], target.children[i]);
-    }
-  };
-  
-  inlineStyles(svgElement, clonedSvg);
-
-  const serializer = new XMLSerializer();
-  const source = serializer.serializeToString(clonedSvg);
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  const width = svgElement.viewBox.baseVal.width || svgElement.width.baseVal.value || 1100;
-  const height = svgElement.viewBox.baseVal.height || svgElement.height.baseVal.value || 400;
-
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-
-  const img = new Image();
-  const svgBlob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(svgBlob);
-
-  img.onload = () => {
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.scale(scale, scale);
-    ctx.drawImage(img, 0, 0);
-    const imgData = canvas.toDataURL("image/jpeg", 1.0);
-    
-    // Create PDF with actual point dimensions matching pixels
-    const pdf = new jsPDF({
-      orientation: width > height ? 'landscape' : 'portrait',
-      unit: 'pt',
-      format: [width, height]
-    });
-    
-    pdf.addImage(imgData, 'JPEG', 0, 0, width, height);
-    pdf.save(filename);
     URL.revokeObjectURL(url);
   };
   img.src = url;
@@ -413,23 +352,71 @@ const ClusterSlider: React.FC<{
 }> = ({ value, onChange, onStartMove, onEndMove, maxDist, label = "Tree Cut Height", color = "indigo" }) => {
   const accentColor = color === "emerald" ? "accent-emerald-600" : "accent-indigo-600";
   const textColor = color === "emerald" ? "text-emerald-600" : "text-indigo-600";
+  const borderColor = color === "emerald" ? "focus:ring-emerald-500/20 focus:border-emerald-500" : "focus:ring-indigo-500/20 focus:border-indigo-500";
   
+  // Local state to allow comfortable typing (e.g. typing decimals)
+  const [localVal, setLocalVal] = useState<string>(value.toFixed(2));
+
+  useEffect(() => {
+    // Sync local value when external value changes (e.g. from slider)
+    const parsedLocal = parseFloat(localVal);
+    if (Number.isNaN(parsedLocal) || Math.abs(parsedLocal - value) > 0.001) {
+      setLocalVal(value.toFixed(2));
+    }
+  }, [value]);
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setLocalVal(raw);
+    const parsed = parseFloat(raw);
+    if (!Number.isNaN(parsed)) {
+      // Clamp between 0 and maxDist
+      const clamped = Math.max(0, Math.min(parsed, maxDist || 100));
+      onChange(clamped);
+    }
+  };
+
+  const handleInputBlur = () => {
+    const parsed = parseFloat(localVal);
+    if (Number.isNaN(parsed)) {
+      setLocalVal(value.toFixed(2));
+    } else {
+      const clamped = Math.max(0, Math.min(parsed, maxDist || 100));
+      setLocalVal(clamped.toFixed(2));
+      onChange(clamped);
+    }
+  };
+
   return (
     <div className="flex items-center gap-6 px-8 py-4 bg-slate-50 border border-slate-200 rounded-2xl shadow-inner mb-6 w-full max-w-lg mx-auto">
-      <div className="shrink-0 min-w-[120px]">
+      <div className="shrink-0 min-w-[140px] flex flex-col justify-center">
         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">{label}</span>
-        <span className={`text-xs font-black ${textColor}`}>Threshold: {value.toFixed(1)}</span>
+        <div className="flex items-center gap-1.5">
+          <span className={`text-[11px] font-black ${textColor}`}>Cut:</span>
+          <input
+            type="number"
+            min="0"
+            max={maxDist || 100}
+            step="0.01"
+            value={localVal}
+            onChange={handleInputChange}
+            onBlur={handleInputBlur}
+            className={`text-xs font-black ${textColor} w-20 bg-white border border-slate-200 rounded-lg px-2 py-1 font-mono text-center shadow-sm outline-none transition-all focus:ring-2 ${borderColor}`}
+            id={`cut-input-${label.replace(/\s+/g, '-').toLowerCase()}`}
+          />
+        </div>
       </div>
       <input 
         type="range" 
         min="0" 
         max={maxDist || 100} 
-        step="0.1" 
+        step="0.01" 
         value={value} 
         onPointerDown={onStartMove}
         onPointerUp={onEndMove}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         className={`flex-1 ${accentColor} h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer`}
+        id={`cut-range-${label.replace(/\s+/g, '-').toLowerCase()}`}
       />
       <div className="shrink-0 text-[10px] font-black text-slate-400 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-sm">
         {maxDist.toFixed(1)} Max
@@ -472,8 +459,7 @@ const RadialDendrogram = React.memo<{
   highlightedGene?: string;
   experimentColorMap?: Record<string, string>;
   monochromeMode?: boolean;
-  expNameLength?: number | 'All';
-}>(({ root, labels, title, cutHeight, onCutChange, size = 800, type = 'experiment', species = 'Human', onEnrichment, onGeneHover, highlightedGene, experimentColorMap, monochromeMode = false, expNameLength = 'All' }) => {
+}>(({ root, labels, title, cutHeight, onCutChange, size = 800, type = 'experiment', species = 'Human', onEnrichment, onGeneHover, highlightedGene, experimentColorMap, monochromeMode = false }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [fontSize, setFontSize] = useState(10);
@@ -552,7 +538,7 @@ const RadialDendrogram = React.memo<{
             className={`font-black uppercase tracking-wider fill-current transition-all ${isHighlighted ? 'scale-125' : ''}`}
             style={{ color: isHighlighted ? (monochromeMode ? '#000' : '#f59e0b') : color, fontSize: `${fontSize}px` }}
           >
-            {type === 'experiment' ? truncateText(leafLabel, expNameLength) : leafLabel}
+            {leafLabel}
           </text>
           <circle r={2.5} fill={isHighlighted ? (monochromeMode ? "#000" : "#f59e0b") : color} />
         </g>
@@ -590,8 +576,15 @@ const RadialDendrogram = React.memo<{
   const presenceInMatrix = highlightedGene ? labels.some(l => l === highlightedGene || l.startsWith(highlightedGene + " (")) : true;
 
   return (
-    <div className="flex flex-col items-center bg-white p-12 rounded-[40px] border border-slate-200 shadow-sm mb-12 animate-in fade-in zoom-in-95 duration-700 w-full relative group">
+    <div id={`radial-${title.replace(/[^a-z0-9]/gi, '_')}`} className="flex flex-col items-center bg-white p-12 rounded-[40px] border border-slate-200 shadow-sm mb-12 animate-in fade-in zoom-in-95 duration-700 w-full relative group">
       <div className="absolute top-8 right-8 flex flex-col items-end gap-3 z-10">
+        <button 
+          onClick={() => exportToPDF(`radial-${title.replace(/[^a-z0-9]/gi, '_')}`, title.replace(/[^a-z0-9]/gi, '_'))}
+          className={`flex items-center gap-2 bg-purple-600 text-white px-4 py-2 rounded-xl transition-all shadow-md active:scale-95`}
+        >
+          <Download className="w-4 h-4" />
+          <span className="text-[10px] font-black uppercase tracking-widest">PDF</span>
+        </button>
         <button 
           onClick={() => downloadSVG(svgRef.current, `${title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.svg`)}
           className={`flex items-center gap-2 bg-white border border-slate-200 text-slate-600 px-4 py-2 rounded-xl transition-all shadow-sm active:scale-95 ${type === 'experiment' ? 'hover:text-indigo-600 hover:border-indigo-200' : 'hover:text-emerald-600 hover:border-emerald-200'}`}
@@ -600,15 +593,6 @@ const RadialDendrogram = React.memo<{
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
           </svg>
           <span className="text-[10px] font-black uppercase tracking-widest">SVG</span>
-        </button>
-        <button 
-          onClick={() => exportToPDF(svgRef.current, `${title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.pdf`)}
-          className={`flex items-center gap-2 bg-white border border-slate-200 text-slate-600 px-4 py-2 rounded-xl transition-all shadow-sm active:scale-95 ${type === 'experiment' ? 'hover:text-indigo-600 hover:border-indigo-200' : 'hover:text-emerald-600 hover:border-emerald-200'}`}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          <span className="text-[10px] font-black uppercase tracking-widest">PDF</span>
         </button>
         <FontSizeSlider value={fontSize} onChange={setFontSize} label="Scale Labels" />
       </div>
@@ -874,24 +858,27 @@ const Heatmap = React.memo<{
     labelWidth: number;
     colLabelHeight: number;
     fontSize: number;
+    colorThreshold?: number;
+    showXDendro?: boolean;
+    showYDendro?: boolean;
   };
   onSettingsChange?: (newSettings: any) => void;
   experimentColorMap?: Record<string, string>;
   monochromeMode?: boolean;
-  expNameLength?: number | 'All';
-}>(({ matrix, cutHeight, onCutChange, geneCutHeight, onGeneCutChange, species = 'Human', onEnrichment, onExpEnrichment, onGeneHover, highlightedGene, settings, onSettingsChange, experimentColorMap, monochromeMode = false, expNameLength = 'All' }) => {
+  metric?: 'pearson' | 'euclidean';
+}>(({ matrix, cutHeight, onCutChange, geneCutHeight, onGeneCutChange, species = 'Human', onEnrichment, onExpEnrichment, onGeneHover, highlightedGene, settings, onSettingsChange, experimentColorMap, monochromeMode = false, metric = 'pearson' }) => {
   const [isDraggingExp, setIsDraggingExp] = useState(false);
   const [isDraggingGene, setIsDraggingGene] = useState(false);
-  const { dendroSize, labelWidth, colLabelHeight, fontSize } = settings;
+  const { dendroSize, labelWidth, colLabelHeight, fontSize, colorThreshold = 25, showXDendro = true, showYDendro = true } = settings;
 
   const clustering = useMemo(() => {
     try {
-      return getClusteringResult(matrix.data, matrix.rows, matrix.columns);
+      return getClusteringResult(matrix.data, matrix.rows, matrix.columns, metric);
     } catch (e) {
       console.error("Clustering failed", e);
       return null;
     }
-  }, [matrix]);
+  }, [matrix, metric]);
 
   if (!clustering) return null;
 
@@ -909,8 +896,11 @@ const Heatmap = React.memo<{
 
   const generateHeatmapSVG = () => {
     if (!clustering) return null;
-    const totalW = dendroSize + labelWidth + clustering.orderedCols.length * CELL_SIZE + EXPORT_PADDING * 2;
-    const totalH = dendroSize + colLabelHeight + clustering.orderedRows.length * CELL_SIZE + EXPORT_PADDING * 2; 
+    const currentDendroSizeX = showXDendro ? dendroSize : 0;
+    const currentDendroSizeY = showYDendro ? dendroSize : 0;
+
+    const totalW = currentDendroSizeY + labelWidth + clustering.orderedCols.length * CELL_SIZE + EXPORT_PADDING * 2;
+    const totalH = currentDendroSizeX + colLabelHeight + clustering.orderedRows.length * CELL_SIZE + EXPORT_PADDING * 2; 
     
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", totalW.toString());
@@ -920,7 +910,8 @@ const Heatmap = React.memo<{
 
     // Helper to draw dendrogram
     const drawDendro = (node: ClusterNode, orientation: 'top' | 'left', maxDist: number, cut: number, ox: number, oy: number, isExp: boolean) => {
-      const distScale = maxDist === 0 ? 0 : dendroSize / maxDist;
+      const targetDendroSize = orientation === 'top' ? currentDendroSizeX : currentDendroSizeY;
+      const distScale = maxDist === 0 ? 0 : targetDendroSize / maxDist;
       
       const getColor = (n: ClusterNode) => {
         if (monochromeMode) return "#475569";
@@ -939,9 +930,9 @@ const Heatmap = React.memo<{
         const pos = (n.leafPosition ?? 0) * CELL_SIZE + CELL_SIZE / 2;
         const leftPos = (n.left.leafPosition ?? 0) * CELL_SIZE + CELL_SIZE / 2;
         const rightPos = (n.right.leafPosition ?? 0) * CELL_SIZE + CELL_SIZE / 2;
-        const depth = dendroSize - (n.distance * distScale);
-        const leftDepth = n.left.left ? dendroSize - (n.left.distance * distScale) : dendroSize;
-        const rightDepth = n.right.left ? dendroSize - (n.right.distance * distScale) : dendroSize;
+        const depth = targetDendroSize - (n.distance * distScale);
+        const leftDepth = n.left.left ? targetDendroSize - (n.left.distance * distScale) : targetDendroSize;
+        const rightDepth = n.right.left ? targetDendroSize - (n.right.distance * distScale) : targetDendroSize;
         
         const color = getColor(n);
         const leftColor = getColor(n.left);
@@ -975,20 +966,24 @@ const Heatmap = React.memo<{
     };
 
     // 1. Draw Top Dendrogram
-    drawDendro(clustering.colTree, 'top', clustering.colTree.distance, geneCutHeight, dendroSize + labelWidth + EXPORT_PADDING, EXPORT_PADDING, false);
+    if (showXDendro) {
+      drawDendro(clustering.colTree, 'top', clustering.colTree.distance, geneCutHeight, currentDendroSizeY + labelWidth + EXPORT_PADDING, EXPORT_PADDING, false);
+    }
 
     // 2. Draw Left Dendrogram
-    drawDendro(clustering.rowTree, 'left', clustering.rowTree.distance, cutHeight, EXPORT_PADDING, dendroSize + colLabelHeight + EXPORT_PADDING, true);
+    if (showYDendro) {
+      drawDendro(clustering.rowTree, 'left', clustering.rowTree.distance, cutHeight, EXPORT_PADDING, currentDendroSizeX + colLabelHeight + EXPORT_PADDING, true);
+    }
 
     const contentGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    contentGroup.setAttribute("transform", `translate(${dendroSize + labelWidth + EXPORT_PADDING}, ${dendroSize + colLabelHeight + EXPORT_PADDING})`);
+    contentGroup.setAttribute("transform", `translate(${currentDendroSizeY + labelWidth + EXPORT_PADDING}, ${currentDendroSizeX + colLabelHeight + EXPORT_PADDING})`);
     
     // 3. Draw Heatmap Cells
     clustering.orderedRows.forEach((row, rIdx) => {
       clustering.orderedCols.forEach((col, cIdx) => {
         const val = matrix.data[row]?.[col];
         const numVal = typeof val === 'number' ? val : 0;
-        const intensity = Math.min(1, Math.abs(numVal) / 25);
+        const intensity = Math.min(1, Math.abs(numVal) / colorThreshold);
         let color = '#f7f7f7';
         if (monochromeMode) {
           const gray = Math.floor(247 - intensity * 150);
@@ -1065,7 +1060,7 @@ const Heatmap = React.memo<{
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col mb-12 relative w-full">
+    <div id={`heatmap-${matrix.title.replace(/[^a-z0-9]/gi, '_')}`} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col mb-12 relative w-full">
       <div className="p-6 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row justify-between items-center gap-4">
         <div className="flex-1">
           <h3 className="text-lg font-black text-slate-700 leading-tight">{matrix.title}</h3>
@@ -1076,6 +1071,13 @@ const Heatmap = React.memo<{
         </div>
         <div className="flex items-center gap-3">
           <FontSizeSlider value={fontSize} onChange={(val) => onSettingsChange?.({ ...settings, fontSize: val })} label="Scale Labels" />
+          <button 
+            onClick={() => exportToPDF(`heatmap-${matrix.title.replace(/[^a-z0-9]/gi, '_')}`, matrix.title.replace(/[^a-z0-9]/gi, '_'))}
+            className="bg-purple-600 text-white px-5 py-3 rounded-xl hover:bg-purple-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group"
+          >
+            <Download className="w-4 h-4" />
+            <span className="text-[10px] font-black uppercase tracking-widest">PDF</span>
+          </button>
           <button onClick={downloadHeatmapAsImage} className="bg-emerald-600 text-white px-5 py-3 rounded-xl hover:bg-emerald-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
             <span className="text-[10px] font-black uppercase tracking-widest">SVG</span>
@@ -1092,16 +1094,6 @@ const Heatmap = React.memo<{
             <Download className="w-4 h-4" />
             <span className="text-[10px] font-black uppercase tracking-widest">PNG</span>
           </button>
-          <button 
-            onClick={() => {
-              const svg = generateHeatmapSVG();
-              if (svg) exportToPDF(svg, `${matrix.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_heatmap.pdf`);
-            }} 
-            className="bg-red-600 text-white px-5 py-3 rounded-xl hover:bg-red-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group"
-          >
-            <Download className="w-4 h-4" />
-            <span className="text-[10px] font-black uppercase tracking-widest">PDF</span>
-          </button>
           <button onClick={() => exportMatrixToCSV(matrix)} className="bg-indigo-600 text-white px-5 py-3 rounded-xl hover:bg-indigo-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
             <span className="text-[10px] font-black uppercase tracking-widest">CSV</span>
@@ -1113,8 +1105,10 @@ const Heatmap = React.memo<{
          <ClusterSlider value={geneCutHeight} onChange={onGeneCutChange} onStartMove={() => setIsDraggingGene(true)} onEndMove={() => setIsDraggingGene(false)} maxDist={clustering.colTree.distance} label="Gene Cut Height" color="emerald" />
       </div>
       <div className="overflow-auto p-10 bg-slate-50/20">
-        <div className="inline-block" style={{ paddingLeft: dendroSize + labelWidth }}>
-          <Dendrogram node={clustering.colTree} orientation="top" maxDistance={clustering.colTree.distance} totalLeaves={clustering.orderedCols.length} cutHeight={geneCutHeight} isDragging={isDraggingGene} dendroSize={dendroSize} monochromeMode={monochromeMode} />
+        <div className="inline-block" style={{ paddingLeft: (showYDendro ? dendroSize : 0) + labelWidth }}>
+          {showXDendro && (
+            <Dendrogram node={clustering.colTree} orientation="top" maxDistance={clustering.colTree.distance} totalLeaves={clustering.orderedCols.length} cutHeight={geneCutHeight} isDragging={isDraggingGene} dendroSize={dendroSize} monochromeMode={monochromeMode} />
+          )}
           <div className="flex mt-4" style={{ height: colLabelHeight - 10 }}>
             {clustering.orderedCols.map(col => {
                const isHighlighted = highlightedGene && (col === highlightedGene || col.startsWith(highlightedGene + " ("));
@@ -1147,7 +1141,9 @@ const Heatmap = React.memo<{
         </div>
         <div className="flex items-start">
           <div className="flex items-start shrink-0">
-            <Dendrogram node={clustering.rowTree} orientation="left" maxDistance={clustering.rowTree.distance} totalLeaves={clustering.orderedRows.length} cutHeight={cutHeight} isDragging={isDraggingExp} dendroSize={dendroSize} colorMap={experimentColorMap} labels={clustering.orderedRows} monochromeMode={monochromeMode} />
+            {showYDendro && (
+              <Dendrogram node={clustering.rowTree} orientation="left" maxDistance={clustering.rowTree.distance} totalLeaves={clustering.orderedRows.length} cutHeight={cutHeight} isDragging={isDraggingExp} dendroSize={dendroSize} colorMap={experimentColorMap} labels={clustering.orderedRows} monochromeMode={monochromeMode} />
+            )}
             <div style={{ width: labelWidth }} className="flex flex-col shrink-0">
               {clustering.orderedRows.map((row) => (
                 <div 
@@ -1159,7 +1155,7 @@ const Heatmap = React.memo<{
                     if (onExpEnrichment) onExpEnrichment(row, e.clientX, e.clientY);
                   }}
                 >
-                  {truncateText(row, expNameLength || 'All')}
+                  {row}
                 </div>
               ))}
             </div>
@@ -1174,7 +1170,7 @@ const Heatmap = React.memo<{
                 <g key={row} transform={`translate(0, ${rIdx * CELL_SIZE})`}>
                   {clustering.orderedCols.map((col, cIdx) => {
                     const val = typeof matrix.data[row]?.[col] === 'number' ? matrix.data[row]?.[col] as number : 0;
-                    const intensity = Math.min(1, Math.abs(val) / 25);
+                    const intensity = Math.min(1, Math.abs(val) / colorThreshold);
                     const isColHighlighted = highlightedGene && (col === highlightedGene || col.startsWith(highlightedGene + " ("));
                     const color = monochromeMode ? (val !== 0 ? (intensity > 0.6 ? '#1e293b' : intensity > 0.3 ? '#475569' : '#94a3b8') : '#f8fafc') : (val > 0 ? (intensity > 0.6 ? '#eab308' : intensity > 0.3 ? '#fde047' : '#fef9c3') : val < 0 ? (intensity > 0.6 ? '#0571b0' : intensity > 0.3 ? '#92c5de' : '#d1e5f0') : '#f7f7f7');
                     return (
@@ -1207,7 +1203,7 @@ const Heatmap = React.memo<{
   );
 });
 
-const MatrixTable = React.memo<{ matrix: MatrixObject, species: Species, monochromeMode?: boolean, onGeneHover?: (gene: string | null, x: number, y: number) => void, expNameLength?: number | 'All' }>(({ matrix, species, monochromeMode = false, onGeneHover, expNameLength = 'All' }) => {
+const MatrixTable = React.memo<{ matrix: MatrixObject, species: Species, monochromeMode?: boolean, onGeneHover?: (gene: string | null, x: number, y: number) => void }>(({ matrix, species, monochromeMode = false, onGeneHover }) => {
   if (!matrix) return null;
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col mb-12 w-full">
@@ -1240,7 +1236,7 @@ const MatrixTable = React.memo<{ matrix: MatrixObject, species: Species, monochr
               })}
             </tr>
           </thead>
-          <tbody>{matrix.rows.map(exp => <tr key={exp} className="hover:bg-slate-50 transition-colors"><td title={exp} className="px-5 py-2.5 border-b border-r bg-white sticky left-0 z-10 font-bold text-slate-500 truncate text-[10px]">{truncateText(exp, expNameLength)}</td>{matrix.columns.map(col => { const val = matrix.data[exp]?.[col]; const numVal = typeof val === 'number' ? val : 0; return <td key={col} className={`px-4 py-2.5 border-b text-center font-black ${monochromeMode ? (numVal !== 0 ? 'bg-slate-100 text-slate-800' : '') : (numVal > 0 ? 'bg-yellow-50 text-yellow-800' : numVal < 0 ? 'bg-blue-50 text-blue-800' : '')}`}>{val ?? ''}</td>; })}</tr>)}</tbody>
+          <tbody>{matrix.rows.map(exp => <tr key={exp} className="hover:bg-slate-50 transition-colors"><td className="px-5 py-2.5 border-b border-r bg-white sticky left-0 z-10 font-bold text-slate-500 truncate text-[10px]">{exp}</td>{matrix.columns.map(col => { const val = matrix.data[exp]?.[col]; const numVal = typeof val === 'number' ? val : 0; return <td key={col} className={`px-4 py-2.5 border-b text-center font-black ${monochromeMode ? (numVal !== 0 ? 'bg-slate-100 text-slate-800' : '') : (numVal > 0 ? 'bg-yellow-50 text-yellow-800' : numVal < 0 ? 'bg-blue-50 text-blue-800' : '')}`}>{val ?? ''}</td>; })}</tr>)}</tbody>
         </table>
       </div>
     </div>
@@ -1259,8 +1255,7 @@ const UMAPPlot = React.memo<{
   highlightedGene?: string;
   experimentColorMap?: Record<string, string>;
   monochromeMode?: boolean;
-  expNameLength?: number | 'All';
-}>(({ projections, labels, title, rootNode, cutHeight, type = 'exp', species = 'Human', onGeneHover, highlightedGene, experimentColorMap, monochromeMode = false, expNameLength = 'All' }) => {
+}>(({ projections, labels, title, rootNode, cutHeight, type = 'exp', species = 'Human', onGeneHover, highlightedGene, experimentColorMap, monochromeMode = false }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   assignClusters(rootNode, cutHeight);
@@ -1302,11 +1297,6 @@ const UMAPPlot = React.memo<{
     downloadSVG(svgRef.current, `${title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_umap.svg`);
   };
 
-  const downloadPDFPlot = () => {
-    if (!svgRef.current) return;
-    exportToPDF(svgRef.current, `${title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_umap.pdf`);
-  };
-
   const handleInternalHover = (idx: number | null, e?: React.MouseEvent) => {
     setHoveredIdx(idx);
     if (type === 'gene' && onGeneHover) {
@@ -1336,10 +1326,6 @@ const UMAPPlot = React.memo<{
           <button onClick={downloadPNG} className="bg-teal-600 text-white px-4 py-2 rounded-xl hover:bg-teal-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group">
             <Download className="w-3.5 h-3.5" />
             <span className="text-[10px] font-black uppercase tracking-widest">PNG</span>
-          </button>
-          <button onClick={downloadPDFPlot} className="bg-red-600 text-white px-4 py-2 rounded-xl hover:bg-red-700 transition-all shadow-md active:scale-95 flex items-center gap-2 group">
-            <Download className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-black uppercase tracking-widest">PDF</span>
           </button>
         </div>
       </div>
@@ -1418,58 +1404,133 @@ const TECHNICAL_MANUAL_MD = `
 ### I. Computational Framework
 The Toxicogenomics Workbench employs a Multi-Dimensional Transcriptomic Analysis (MDTA) framework designed to deconvolute "stacked" datasets containing heterogeneous experimental variables (Tissue, Time, Route, Compound).
 
-### II. The Ranking Engine: Direction-Adjusted Inverse Rank
-To identify critical biomarkers, the engine calculates a composite Merged Rank for every gene within an experiment:
-* **Potency Dimension (BMD Rank):** Genes are ranked by Benchmark Dose (BMD). Lower BMD values (higher potency) receive higher ranks.
-* **Efficacy Dimension (FC Rank):** Genes are ranked by the absolute magnitude of their Fold Change (FC). Higher magnitudes receive higher ranks.
-* **Directionality:** Ranks are multiplied by the sign of the expression (Up: +1, Down: -1).
-* **Thresholding:** Only the top N features (as defined in the Parameters panel) are assigned non-zero ranks; all other genes are null-weighted to focus on high-signal drivers.
+### II. The Ranking Engine: Direction-Adjusted Inverse Rank (DIAR)
+To identify critical toxicological biomarkers, the workbench implements a composite metric known as the **Direction-Adjusted Inverse Rank (DIAR)**. For each experiment context, genes are evaluated across both potency and efficacy dimensions to calculate a composite score:
 
-### III. Hierarchical Clustering & Logic B
-* **Distance Metric:** Clustering uses Pearson Correlation Distance ($d = 1 - r$) to group experiments based on directional profile similarity.
+#### 1. Pre-Filtering (Fold Change Threshold)
+Before ranking occurs, users can establish a **Minimum absolute Fold Change ($|FC|$) threshold**. Any gene with an absolute fold change value strictly less than this threshold is completely filtered out from the active ranking subset of that experiment, focusing downstream calculations on high-confidence biological signals.
+
+#### 2. Efficacy Dimension (Fold Change Rank)
+* **Sorting Rule**: Within each experiment context, processed genes are sorted in descending order based on their absolute fold-change value: $|FC_1| \ge |FC_2| \ge \dots \ge |FC_M|$. 
+* **Inverse Rank Assignment**: To ensure that the strongest efficacy responses receive the highest visual and numerical priority, an **Inverse Rank** is used. If we select the top $K$ genes (as specified by the $Top\ N$ parameter):
+  * The gene with the highest absolute fold change (first in sorted list) receives the **largest inverse rank value** ($K$).
+  * The 2nd gene receives an inverse rank of $K - 1$, and so on, down to the $K$-th gene which receives an inverse rank of $1$.
+  * All genes ranking below $K$ (or not falling within the selected top $K$) are not assigned an inverse rank (they are null-weighted, yielding an inverse rank value of $0$). If $Top\ N$ is set to "All", the maximum rank $K$ equals the total number of qualified genes in that experiment.
+
+#### 3. Potency Dimension (BMD Rank)
+* **Sorting Rule**: Low Benchmark Dose (BMD) values indicate higher biological potency and sensitivity. Therefore, genes are sorted in ascending order of their BMD values: $BMD_1 \le BMD_2 \le \dots \le BMD_M$.
+* **Inverse Rank Assignment**: Consistent with the efficacy scale, the most potent gene (the lowest BMD) is assigned the **largest inverse rank** ($K$). The 2nd lowest BMD receives $K-1$, down to the $K$-th lowest BMD which receives $1$. Any genes outside the top $K$ are null-weighted with a rank of $0$.
+
+#### 4. Top $K$ Selection Timeline
+A critical design choice of DIAR is **whether the inverse rank is calculated before or after selecting the top $K$**.
+* The inverse rank is calculated **during the selection of the top $K$**. The sorted arrays are truncated to the top $K$ elements first, and integer ranks ranging from $K$ down to $1$ are assigned exclusively to those top $K$ elements.
+* This means that rank values are relative to their membership within the top $K$. A gene that is outside the top $K$ is treated as $0$ for that respective metric before the final merging.
+
+#### 5. Composite Merged Rank Formula & Reversal
+* The individual efficacy inverse rank ($R_{FC}$) and potency inverse rank ($R_{BMD}$) are averaged to create a **Merged Rank**:
+  $$\text{Merged Rank} = \frac{R_{FC} + R_{BMD}}{2}$$
+* This merged rank represents the overall response strength. Since both $R_{FC}$ and $R_{BMD}$ are inverse ranks (where largest represents the strongest), **a larger Merged Rank represents a stronger response**, whereas a smaller Merged Rank represents a weaker response.
+
+#### 6. Directional Adjustment
+* The direction of regulation is detected from the mapped direction column (e.g., UP, DOWN, etc.). Let $D = 1$ for upward regulation and $D = -1$ for downward regulation.
+* The final **Direction-Adjusted Inverse Rank (DIAR)** is calculated by multiplying the Merged Rank by the direction multiplier:
+  $$\text{DIAR} = \text{Merged Rank} \times D$$
+* Consequently, highly active UP-regulated genes have large positive DIAR values (up to $+K$), highly active DOWN-regulated genes have large negative DIAR values (down to $-K$), and inactive or non-top-$K$ genes have a DIAR value of $0$.
+
+#### 7. Handling of Ties
+* During the sorting steps for Fold Change and BMD, ties are resolved implicitly and stably based on the original row order of the parsed file lines. No fractional ranks (e.g., $1.5$, $1.5$) are calculated; the stable sorting assigns consecutive unique integer inverse ranks to adjacent rows.
+
+#### 8. Handling of Missing or Zero Values
+* **Missing Fold-Change or BMD**: Any missing or non-numeric cells in the fold-change or BMD columns are parsed as $0$.
+* **BMD Zero-Handling**: If BMD is missing or set to $0$, it will sort to the very front of the ascending BMD list (representing the most potent/lowest dose, $BMD=0$).
+* **Fold-Change Zero-Handling**: If Fold Change is missing or set to $0$, it will sort to the very bottom of the descending absolute fold-change list (representing the weakest response, $|FC|=0$).
+
+### III. Hierarchical Clustering & Cut Mechanism
+* **Distance Metrics:** The workbench supports two dynamic, user-selectable distance measures for constructing similarity relationships:
+  * **Pearson Correlation Distance ($d = 1 - r$):** Focuses on trend/profile similarity, grouping profiles that exhibit similar relative changes (upward or downward directions) across biological variables regardless of their absolute magnitude.
+  * **Euclidean Distance ($d = \sqrt{\sum(x_i - y_i)^2}$):** Measures the absolute spatial distance between data vectors. This metric accounts for both profile pattern and the absolute magnitude of gene expression changes, which is critical for dose-response sensitivity modeling.
 * **Linkage:** Employs the UPGMA method for robust hierarchical assembly.
 * **Singleton Harmonization (Logic B):** To maintain visual consistency, every experiment (including singletons) is assigned a unique Cluster ID and a synchronized color from a categorical scale. This ensures "Lot-to-Lot" visual identity across Heatmaps, Line Plots, and UMAP projections.
+* **Cut Mechanism:** The radial dendrogram partition uses a distance threshold (cut-line). Cutting the tree at a specific height partitions branches into distinct clusters based on their hierarchical distance. Branches remaining above the cut-line are merged into parent groups, while those branching below are delineated as unique clusters based on their internal correlation profile. This allows users to dynamically adjust cluster granularity: a lower cut-height increases the number of clusters (finer resolution), while a higher cut-height collapses clusters (broader groups).
 
-### IV. Spatial Projection (UMAP)
+### IV. Co-Clustering & Consensus Clustering Methodology
+
+Consensus clustering is a meta-clustering approach designed to assess the stability and robustness of experiment-to-experiment groupings across multiple variable feature sizes. By iteratively clustering the dataset under varying feature dimensions, the workbench identifies highly resilient, subset-invariant relationships that are less prone to single-run feature selection noise.
+
+#### 1. Creation of Substrate Data & Biological Metrics
+Before clustering begins, a mapped substrate data matrix is established from user-supplied transcriptomic files:
+* **Pre-Filtering (Fold Change Gate):** Mapped columns undergo filtering using the user-defined **Minimum absolute Fold Change ($|FC|$) threshold**. Features that fail to meet this gate are excluded or null-weighted, shielding the downstream clustering algorithm from low-magnitude transcriptomic noise.
+* **Biological Metrics (Substrate Dimensions):** Users can define what biological substrate values form the clustering vectors:
+  * **FC (Fold Change):** Captures the efficacy dimension. Vectors are populated with the direction-adjusted fold-change values or fold-change ranks.
+  * **BMD (Benchmark Dose):** Captures the potency/sensitivity dimension. Since lower BMD values represent higher toxicological potency, values are processed as the inverse benchmark dose ($1/\text{BMD}$) adjusted by the direction of regulation.
+  * **Merged (FC and BMD):** Projects both dimensions concurrently. To prevent signal masking, each gene is split into two independent features—labeled with '(FC)' or '(BMD)' suffixes—maintaining separate potency and efficacy coordinate scales in the same vector space.
+
+#### 2. Input Matrix Scope & Recurrence Filtering
+The consensus calculations can be restricted using four distinct matrix scopes:
+* **Global Rank:** Uses the absolute Direction-Adjusted composite ranks calculated globally across all mapped elements.
+* **Global Value:** Uses the raw Direction-Adjusted values (Fold Change or $1/\text{BMD}$) directly.
+* **Reoccurring Rank / Value:** Implements an additional statistical filter that retains only those features present in more than one experiment (frequency $> 1$). Transient, single-experiment biomarker anomalies are discarded, forcing the clustering models to focus on recurring patterns of co-regulation.
+
+#### 3. Stepwise Consensus Clustering Algorithm & Exact Procedure
+Once the substrate matrix is prepared, the co-clustering pipeline executes the following rigorous mathematical sequence:
+
+* **Step 1: Subset Generation**
+  The algorithm iterates over a list of user-configurable feature subset sizes (e.g., $N = [10, 25, 50, 100, 200]$). For each size $N$, the top $N$ ranked features of the substrate data (such as Fold Change or BMD ranks) are extracted.
+* **Step 2: Target Cluster Formulation ($C$)**
+  For each subset run, a target number of robust, multi-branch clusters ($C$) is formulated based on the total number of experiments ($n$):
+  $$C = \max\left(1, \text{round}\left(\sqrt{\frac{n}{2}}\right)\right)$$
+  This dynamic formulation scales the cluster resolution appropriately with sample density.
+* **Step 3: Hierarchical Partitioning (The Exact Sub-Clustering Procedure)**
+  * **Zero-Filling & Alignment**: The substrate dataset is aligned such that each experiment is represented as a vector of length equal to the extracted top-$N$ feature set, and any features not meeting the rank criteria are assigned a value of $0$.
+  * **Distance Matrix Computation**: An all-to-all pairwise distance matrix of size $n \times n$ between experiments is computed. The user can select either:
+    * **Pearson Correlation Distance**: $d(x, y) = 1 - r_{xy}$, where $r_{xy}$ is the Pearson product-moment correlation coefficient. This focuses strictly on pattern/shape similarity.
+    * **Euclidean Distance**: $d(x, y) = \sqrt{\sum (x_i - y_i)^2}$, measuring absolute coordinate discrepancies.
+  * **Agglomerative Tree Construction**: A hierarchical dendrogram is built from the distance matrix using the **UPGMA (Unweighted Pair Group Method with Arithmetic Mean)** linkage algorithm. Under UPGMA, the distance between any two clusters $A$ and $B$ is the average of all pairwise distances between their member elements:
+    $$D(A, B) = \frac{1}{|A| \cdot |B|} \sum_{x \in A} \sum_{y \in B} d(x, y)$$
+  * **Dynamic Partitioning & Target Resolving**: The hierarchical tree is traversed to partition the $n$ experiments into exactly $C$ clusters. This is solved dynamically by the 'partitionTreeByDistance' routine, which finds the precise branch heights to cut. Singletons (clusters consisting of only a single experiment) are collapsed where necessary, and clusters containing 2 or more experiments are classified as multi-branch clusters.
+* **Step 4: Grouping Matrix Update**
+  For each experiment, its assigned cluster index (ranging from $0$ to $C-1$) at subset size $N$ is recorded in an $n \times |Subsets|$ Grouping Matrix.
+* **Step 5: Co-Clustering Frequency Compiling (Co-occurrence Accumulation)**
+  * The algorithm compiles an $n \times n$ **Symmetric Co-Clustering Frequency Matrix**.
+  * For every unique pair of experiments $(i, j)$, the co-occurrence frequency value $F_{i,j}$ represents the number of subset runs where experiment $i$ and experiment $j$ were partitioned into the exact same cluster:
+    $$F_{i, j} = \sum_{s \in \text{Subsets}} \mathbb{I}(\text{Cluster}(i, s) = \text{Cluster}(j, s) \neq -1)$$
+    where $\mathbb{I}$ is the indicator function.
+  * The diagonal cells $F_{i, i}$ are assigned the maximum possible value, which is equal to the total number of subsets analyzed (e.g., $5$ if 5 subset sizes are evaluated).
+* **Step 6: Consensus Tree Construction & Leaf Reordering**
+  * **Consensus Profile Vectors**: To determine the final structural ordering of the consensus heatmap, each row of the compiled $F$ matrix is treated as a high-dimensional "consensus profile" vector of length $n$.
+  * **Consensus Distance Metric**: A final round of hierarchical clustering is performed on these frequency profile vectors using **Euclidean distance**:
+    $$d_{\text{consensus}}(i, j) = \sqrt{\sum_{k=1}^n (F_{i, k} - F_{j, k})^2}$$
+    Euclidean distance is the mathematically optimal choice here, as it directly quantifies the differences in discrete co-occurrence counts across all other experiments.
+  * **UPGMA Linkage & Sorting**: The consensus distance matrix is clustered using **UPGMA average linkage** to produce a final consensus dendrogram. The experiments are sorted according to this final tree's leaf order, grouping experiments with highly congruent co-clustering patterns together. This resulting ordering creates the highly structured, blocked layout visible in the co-clustering consensus heatmap.
+
+### V. Spatial Projection (UMAP)
 High-dimensional gene-rank matrices are projected into 2D space using Uniform Manifold Approximation and Projection (UMAP). This allows for the visual identification of "Experiment Signatures," where spatial proximity correlates with shared toxicological modes of action.
 
-### V. Mechanistic Interpretation (LLM)
+### VI. Mechanistic Interpretation (LLM)
 The Interpretation Tab utilizes a Large Language Model (LLM) to generate objective narratives.
 * **Potency vs. Efficacy:** The LLM is instructed to distinguish between High-Potency Initiators (low BMD, low/mod FC) and High-Efficacy Effectors (mod BMD, high FC).
 * **Contextual Grounding:** Narratives are constrained by user-defined metadata: Target Tissue (STP standard), Study Duration, and Route of Exposure.
 
-### VI. Technical Specifications & Export
+### VII. Technical Specifications & Export
 * **High-Fidelity Rendering:** Exports are generated via a 300 DPI off-screen canvas bridge.
 * **Vector Precision:** SVG exports utilize a dynamic ViewBox to ensure dendrogram integrity and prevent label truncation.
+* **PDF Export:** High-resolution PDF snapshots are supported for all main visual layouts.
 * **Global State:** The Global Experiment Tree Cut acts as the single source of truth for color-coding across the entire environment.
-
-### VII. Processed Data Matrix Catalog (The 24 Viewpoints)
-The system automatically generates 24 discrete data matrices to provide holistic views of the toxicological signal. These are categorized by their transformation logic and feature selection criteria.
-
-#### A. Global Matrices (Union of Top-N Features)
-These matrices include any gene that appears in the Top-N ranking for at least one experiment in the dataset.
-* **1 & 1z (FC Rank):** Competitive ranking based on Fold Change. (z: Zero-filled)
-* **2 & 2z (BMD Rank):** Competitive ranking based on Potency (BMD). (z: Zero-filled)
-* **3 & 3z (Merged Rank):** Averaged composite of FC and BMD ranks. (z: Zero-filled)
-* **4 & 4z (FC Value):** Quantitative Magnitude (FC * dirMultiplier). (z: Zero-filled)
-* **5 & 5z (1/BMD Value):** Quantitative Potency (1/BMD * dirMultiplier). (z: Zero-filled)
-* **6 & 6z (Merged Value):** Dual-dimension quantitative matrix. (z: Zero-filled)
-
-#### B. Recurring Matrices (High-Confidence Signatures)
-These matrices filter out "Experimental Singletons." Only genes that are ranked in the Top-N of **two or more** experiments are included. This reduces noise and highlights shared biomarkers.
-* **7 & 7z (FC Rank - Recur):** Shared efficacy rankings across the dataset.
-* **8 & 8z (BMD Rank - Recur):** Shared potency rankings across the dataset.
-* **9 & 9z (Merged Rank - Recur):** High-confidence biological signatures (composite).
-* **10 & 10z (FC Value - Recur):** Quantitative shared efficacy values.
-* **11 & 11z (1/BMD Value - Recur):** Quantitative shared potency values.
-* **12 & 12z (Merged Value - Recur):** The "Gold Standard" matrix for mechanistic UMAP projections.
-
-### VIII. Mathematical Transformation Glossary
-* **Competitive Inverse Rank:** If Top-N is set to 25, the highest-signal gene receives a rank of 25, and the 25th gene receives a rank of 1.
-* **Potency Reciprocal (1/BMD):** Because lower BMD values represent higher potency, we use the reciprocal (1/BMD) for quantitative visualizations so that "higher" bars/colors correspond to "higher" biological risk.
-* **Zero-Filling (The 'z' suffix):** Standard matrices treat missing data as "Null" (skipped in clustering). 'z' matrices treat missing data as "Zero" (No change). Zero-filling is required for UMAP to ensure all experiments exist in the same mathematical space.
-* **Directional Multiplier:** Up-regulated genes are treated as positive magnitudes; Down-regulated genes are treated as negative magnitudes.
 `;
+
+import { jsPDF } from "jspdf";
+import html2canvas from "html2canvas";
+
+export const exportToPDF = async (elementId: string, filename: string) => {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+
+  const canvas = await html2canvas(element, { scale: 2 });
+  const imgData = canvas.toDataURL("image/png");
+  const pdf = new jsPDF("l", "px", [canvas.width, canvas.height]);
+  pdf.addImage(imgData, "PNG", 0, 0, canvas.width, canvas.height);
+  pdf.save(`${filename}.pdf`);
+};
 
 const DocumentationTab: React.FC = () => (
   <div className="space-y-8 animate-in fade-in duration-700 pb-16">
@@ -1862,7 +1923,7 @@ const MatrixSelector: React.FC<{
 };
 
 const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'preview' | 'table' | 'matrices' | 'heatmaps' | 'radial' | 'geneRadial' | 'expUmap' | 'geneUmap' | 'linePlots' | 'interpretation' | 'documentation'>('table');
+  const [activeTab, setActiveTab] = useState<'preview' | 'table' | 'matrices' | 'heatmaps' | 'consensus' | 'radial' | 'geneRadial' | 'expUmap' | 'geneUmap' | 'linePlots' | 'interpretation' | 'documentation'>('table');
   const [selectedMatrixKey, setSelectedMatrixKey] = useState<string>('mergedMatrix');
   const [rawFileContent, setRawFileContent] = useState<string>("");
   const [headerRowIndex, setHeaderRowIndex] = useState<number>(0);
@@ -1893,12 +1954,16 @@ const App: React.FC = () => {
     dendroSize: 80,
     labelWidth: 160,
     colLabelHeight: 120,
-    fontSize: 10
+    fontSize: 10,
+    colorThreshold: 25,
+    showXDendro: true,
+    showYDendro: true
   });
   const [rawData, setRawData] = useState<RawRow[]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
   const [topN, setTopN] = useState<number | 'All'>(25);
-  const [expNameLength, setExpNameLength] = useState<number | 'All'>('All');
+  const [fcThreshold, setFcThreshold] = useState<number>(0);
+  const [fcLocalVal, setFcLocalVal] = useState<string>("0.00");
   const [mappings, setMappings] = useState<ColumnMapping>({ experiment: '', gene: '', foldChange: '', bmd: '', direction: '' });
   const [selectedSpecies, setSelectedSpecies] = useState<Species>('Rat');
   const [rankedData, setRankedData] = useState<RankedResult[]>([]);
@@ -1907,6 +1972,7 @@ const App: React.FC = () => {
   const [experimentColorMap, setExperimentColorMap] = useState<Record<string, string>>({});
   const [cutHeights, setCutHeights] = useState<Record<string, number>>({ fc: 0, bmd: 0, merged: 0, ffc: 0, fbmd: 0, fmerged: 0 });
   const [geneCutHeights, setGeneCutHeights] = useState<Record<string, number>>({ fc: 0, bmd: 0, merged: 0, ffc: 0, fbmd: 0, fmerged: 0 });
+  const [distanceMetric, setDistanceMetric] = useState<'pearson' | 'euclidean'>('pearson');
   const [monochromeMode, setMonochromeMode] = useState(false);
   const [expUmapResults, setExpUmapResults] = useState<Record<string, number[][]>>({});
   const [geneUmapResults, setGeneUmapResults] = useState<Record<string, number[][]>>({});
@@ -2041,11 +2107,15 @@ Please structure your response as an "Executive Summary" with the following sect
         const parsed = JSON.parse(saved);
         if (parsed.mappings) setMappings(parsed.mappings);
         if (parsed.topN !== undefined) setTopN(parsed.topN);
+        if (parsed.fcThreshold !== undefined) {
+          setFcThreshold(parsed.fcThreshold);
+          setFcLocalVal(parsed.fcThreshold.toFixed(2));
+        }
         if (parsed.cutHeights) setCutHeights(parsed.cutHeights);
         if (parsed.geneCutHeights) setGeneCutHeights(parsed.geneCutHeights);
         if (parsed.species) setSelectedSpecies(parsed.species as Species);
+        if (parsed.distanceMetric) setDistanceMetric(parsed.distanceMetric as 'pearson' | 'euclidean');
         if (parsed.monochromeMode !== undefined) setMonochromeMode(parsed.monochromeMode);
-        if (parsed.expNameLength !== undefined) setExpNameLength(parsed.expNameLength);
       } catch (e) {
         console.error("Failed to load persistent state", e);
       }
@@ -2058,14 +2128,15 @@ Please structure your response as an "Executive Summary" with the following sect
     const stateToSave = {
       mappings,
       topN,
+      fcThreshold,
       cutHeights,
       geneCutHeights,
       species: selectedSpecies,
-      monochromeMode,
-      expNameLength
+      distanceMetric,
+      monochromeMode
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
-  }, [mappings, topN, cutHeights, geneCutHeights, selectedSpecies, monochromeMode, expNameLength, hasLoadedPersistentState]);
+  }, [mappings, topN, fcThreshold, cutHeights, geneCutHeights, selectedSpecies, distanceMetric, monochromeMode, hasLoadedPersistentState]);
 
   const mappingLabels: Record<keyof ColumnMapping, string> = {
     experiment: 'EXPERIMENT/GROUP',
@@ -2090,8 +2161,7 @@ Please structure your response as an "Executive Summary" with the following sect
     const bmdGenesAll: string[] = Array.from<string>(bmdGenesSet).sort();
 
     // CRITICAL: Limit global gene count for visualization matrices to prevent browser crash
-    // Increased from 2000 to 5000 to prevent UMAP rendering from blanking out on typical datasets
-    const MAX_VIS_GENES = 5000;
+    const MAX_VIS_GENES = 2000;
     const fcGenesVis = fcGenesAll.length > MAX_VIS_GENES ? fcGenesAll.slice(0, MAX_VIS_GENES) : fcGenesAll;
     const bmdGenesVis = bmdGenesAll.length > MAX_VIS_GENES ? bmdGenesAll.slice(0, MAX_VIS_GENES) : bmdGenesAll;
 
@@ -2182,27 +2252,25 @@ Please structure your response as an "Executive Summary" with the following sect
     const results: Record<string, any> = {};
     Object.entries(matrices).forEach(([key, matrix]) => {
       const m = matrix as MatrixObject;
-      // CRITICAL: Skip clustering for massive matrices to prevent browser crash,
-      // increased from 1000 to 5000 so UMAP and Gene Clustering shows up for more datasets.
-      if (m.columns.length > 5000 || m.rows.length > 1000) {
+      // CRITICAL: Skip clustering for massive matrices to prevent browser crash
+      if (m.columns.length > 1000 || m.rows.length > 500) {
         console.warn(`Skipping clustering for ${key} due to size (${m.columns.length} genes)`);
         return;
       }
-      const res = getClusteringResult(m.data, m.rows, m.columns);
+      const res = getClusteringResult(m.data, m.rows, m.columns, distanceMetric);
       if (res) {
         results[key] = res;
       }
     });
     return results;
-  }, [matrices]);
+  }, [matrices, distanceMetric]);
 
   useEffect(() => {
     if (!clusteringResults) return;
     const runUmap = async (data: number[][]) => {
       if (data.length < 3) return data.map((_, i) => [i, i]); 
-      // UMAP is expensive, but we allow up to 5000 points now so most features can render, 
-      // though it might freeze the browser for a couple seconds.
-      if (data.length > 5000 || (data[0] && data[0].length > 5000)) return null;
+      // UMAP is expensive, skip if too many points
+      if (data.length > 1000 || (data[0] && data[0].length > 1000)) return null;
       
       try {
         const umap = new UMAP({ nComponents: 2, nNeighbors: Math.min(15, data.length - 1), minDist: 0.1 });
@@ -2217,8 +2285,9 @@ Please structure your response as an "Executive Summary" with the following sect
       const newExpUmaps: Record<string, number[][]> = {};
       const newGeneUmaps: Record<string, number[][]> = {};
       
-      // Compute UMAP for all clustered matrices
-      const keys = Object.keys(clusteringResults);
+      // Only compute UMAP for the most important matrices to save resources
+      const priorityKeys = ['mergedMatrix', 'mergedMatrixZero', 'filteredMergedMatrix', 'filteredMergedMatrixZero'];
+      const keys = Object.keys(clusteringResults).filter(k => priorityKeys.includes(k));
       
       for (const key of keys) {
         const res = (clusteringResults as any)[key];
@@ -2302,11 +2371,9 @@ Please structure your response as an "Executive Summary" with the following sect
       const content = event.target?.result as string;
       setRawFileContent(content);
       setHeaderRowIndex(0);
-      
       const { headers, rows } = parseData(content, 0);
       setHeaders(headers);
-      
-      // Auto-mapping heuristics
+      setRawData(rows);
       const autoMap: Partial<ColumnMapping> = { ...mappings };
       headers.forEach(h => {
         if (h === 'Analysis') autoMap.experiment = h;
@@ -2316,10 +2383,6 @@ Please structure your response as an "Executive Summary" with the following sect
         if (h === 'Overall Direction') autoMap.direction = h;
       });
       setMappings(prev => ({ ...prev, ...autoMap }));
-      
-      // We don't apply truncation here immediately because mappings.experiment might not be set yet,
-      // or the user might change it. We'll apply truncation during handleRank.
-      setRawData(rows);
       setActiveTab('preview');
     };
     reader.readAsText(file);
@@ -2328,12 +2391,7 @@ Please structure your response as an "Executive Summary" with the following sect
   const handleRank = () => {
     if (!mappings.experiment || !mappings.gene || !mappings.foldChange || !mappings.bmd || !mappings.direction) return alert("Please map all required columns.");
     setIsProcessing(true);
-    
-    setTimeout(() => { 
-      setRankedData(processRanking(rawData, { topN, mappings, species: selectedSpecies as Species })); 
-      setIsProcessing(false); 
-      setActiveTab('heatmaps'); 
-    }, 100);
+    setTimeout(() => { setRankedData(processRanking(rawData, { topN, mappings, species: selectedSpecies as Species, fcThreshold })); setIsProcessing(false); setActiveTab('heatmaps'); }, 100);
   };
 
   const handleExperimentEnrichment = (expName: string, x: number, y: number) => {
@@ -2433,46 +2491,75 @@ Please structure your response as an "Executive Summary" with the following sect
             <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-500 pb-10">
               <section className="bg-white p-6 rounded-[32px] shadow-sm border border-slate-200">
                 <h2 className="text-xs font-black uppercase text-slate-400 mb-6 tracking-widest">2. Parameters</h2>
-                <div className="space-y-5">
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2.5 ml-1">Rank Threshold (Top N)</label>
-                    <div className="relative group">
-                      <select 
-                        value={topN} 
-                        onChange={e => {
-                          const val = e.target.value;
-                          setTopN(val === 'All' ? 'All' : parseInt(val));
-                        }} 
-                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3.5 text-sm font-black text-slate-700 appearance-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all cursor-pointer group-hover:bg-white"
-                      >
-                        {[10, 20, 25, 30, 50, 100].map(n => (
-                          <option key={n} value={n}>{n} Features</option>
-                        ))}
-                        <option value="All">Union of All Features</option>
-                      </select>
-                      <ChevronRight className="absolute right-5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 rotate-90 pointer-events-none" />
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2.5 ml-1">Rank Threshold (Top N)</label>
+                <div className="relative group">
+                  <select 
+                    value={topN} 
+                    onChange={e => {
+                      const val = e.target.value;
+                      setTopN(val === 'All' ? 'All' : parseInt(val));
+                    }} 
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3.5 text-sm font-black text-slate-700 appearance-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all cursor-pointer group-hover:bg-white"
+                  >
+                    {[10, 20, 25, 30, 50, 100, 200].map(n => (
+                      <option key={n} value={n}>{n} Features</option>
+                    ))}
+                    <option value="All">Union of All Features</option>
+                  </select>
+                  <ChevronRight className="absolute right-5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 rotate-90 pointer-events-none" />
+                </div>
+
+                <div className="mt-5">
+                  <div className="flex justify-between items-center mb-2.5">
+                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Min |FC| Threshold</label>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[9px] font-black text-slate-400 uppercase font-mono">Min:</span>
+                      <input 
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={fcLocalVal}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setFcLocalVal(raw);
+                          const parsed = parseFloat(raw);
+                          if (!Number.isNaN(parsed)) {
+                            setFcThreshold(Math.max(0, parsed));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = parseFloat(fcLocalVal);
+                          if (Number.isNaN(parsed) || parsed < 0) {
+                            setFcLocalVal(fcThreshold.toFixed(2));
+                          } else {
+                            setFcLocalVal(parsed.toFixed(2));
+                            setFcThreshold(parsed);
+                          }
+                        }}
+                        className="text-xs font-black text-slate-600 w-20 text-center font-mono bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                        id="fc-threshold-input"
+                      />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2.5 ml-1">Max Experiment Name Length</label>
-                    <div className="relative group">
-                      <select 
-                        value={expNameLength} 
-                        onChange={e => {
-                          const val = e.target.value;
-                          setExpNameLength(val === 'All' ? 'All' : parseInt(val));
-                        }} 
-                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3.5 text-sm font-black text-slate-700 appearance-none focus:ring-4 focus:ring-emerald-100 focus:border-emerald-400 outline-none transition-all cursor-pointer group-hover:bg-white"
-                      >
-                        {[10, 20, 30, 40, 50, 75, 100].map(n => (
-                          <option key={`exp-len-${n}`} value={n}>{n} Characters</option>
-                        ))}
-                        <option value="All">All/Unabridged</option>
-                      </select>
-                      <ChevronRight className="absolute right-5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 rotate-90 pointer-events-none" />
-                    </div>
+                  <div className="flex items-center gap-4">
+                    <input 
+                      type="range"
+                      min="0"
+                      max="5"
+                      step="0.05"
+                      value={fcThreshold}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setFcThreshold(val);
+                        setFcLocalVal(val.toFixed(2));
+                      }}
+                      className="flex-1 accent-indigo-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
+                      id="fc-threshold-range"
+                    />
+                    <span className="text-[10px] font-black text-slate-400 bg-slate-50 px-2 py-1 rounded border border-slate-200">5.0 Max</span>
                   </div>
                 </div>
+
                 <div className="mt-6 flex items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-200">
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Monochrome Mode</label>
                   <button 
@@ -2481,6 +2568,20 @@ Please structure your response as an "Executive Summary" with the following sect
                   >
                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${monochromeMode ? 'left-7' : 'left-1'}`} />
                   </button>
+                </div>
+                <div className="mt-5">
+                  <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2.5 ml-1">Distance Metric</label>
+                  <div className="relative group">
+                    <select 
+                      value={distanceMetric} 
+                      onChange={e => setDistanceMetric(e.target.value as 'pearson' | 'euclidean')} 
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-5 py-3.5 text-xs font-black text-slate-700 appearance-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all cursor-pointer group-hover:bg-white"
+                    >
+                      <option value="pearson">Pearson Correlation Distance</option>
+                      <option value="euclidean">Euclidean Distance</option>
+                    </select>
+                    <ChevronRight className="absolute right-5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 rotate-90 pointer-events-none" />
+                  </div>
                 </div>
               </section>
               
@@ -2538,13 +2639,13 @@ Please structure your response as an "Executive Summary" with the following sect
                   )}
                 </div>
                   <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100/50 rounded-2xl">
-                    {(['table', 'preview', 'matrices', 'heatmaps', 'linePlots', 'radial', 'geneRadial', 'expUmap', 'geneUmap', 'interpretation', 'documentation'] as const).map(tab => (
+                    {(['table', 'preview', 'matrices', 'heatmaps', 'consensus', 'linePlots', 'radial', 'geneRadial', 'expUmap', 'geneUmap', 'interpretation', 'documentation'] as const).map(tab => (
                       <button 
                         key={tab} 
                         onClick={() => setActiveTab(tab)} 
                         className={`px-5 py-2.5 rounded-[14px] text-[10px] font-black uppercase tracking-wider transition-all duration-300 ${activeTab === tab ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-200'}`}
                       >
-                        {tab === 'preview' ? 'Data Preview' : tab === 'table' ? 'Raw Ledger' : tab === 'matrices' ? 'Data Matrix' : tab === 'heatmaps' ? 'Heatmaps' : tab === 'linePlots' ? 'Line Plots' : tab === 'radial' ? 'Exp Tree' : tab === 'geneRadial' ? 'Gene Tree' : tab === 'expUmap' ? 'Exp Space' : tab === 'geneUmap' ? 'Gene Space' : tab === 'interpretation' ? 'Interpretation' : 'Info'}
+                        {tab === 'preview' ? 'Data Preview' : tab === 'table' ? 'Raw Ledger' : tab === 'matrices' ? 'Data Matrix' : tab === 'heatmaps' ? 'Heatmaps' : tab === 'consensus' ? 'Co-Clustering' : tab === 'linePlots' ? 'Line Plots' : tab === 'radial' ? 'Exp Tree' : tab === 'geneRadial' ? 'Gene Tree' : tab === 'expUmap' ? 'Exp Space' : tab === 'geneUmap' ? 'Gene Space' : tab === 'interpretation' ? 'Interpretation' : 'Info'}
                       </button>
                     ))}
                   </div>
@@ -2684,42 +2785,42 @@ Please structure your response as an "Executive Summary" with the following sect
                       <>
                         <div className="bg-indigo-50/20 p-8 rounded-[40px] border border-indigo-100/50">
                           <h4 className="text-[10px] font-black text-indigo-600 uppercase tracking-[0.2em] mb-6 ml-2">Global Rank Matrices</h4>
-                          <MatrixTable matrix={matrices.fcMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.fcMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.bmdMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.bmdMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.mergedMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.mergedMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
+                          <MatrixTable matrix={matrices.fcMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.fcMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.bmdMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.bmdMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.mergedMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.mergedMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
                         </div>
                         
                         <div className="bg-blue-50/20 p-8 rounded-[40px] border border-blue-100/50">
                           <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] mb-6 ml-2">Global Value Matrices (Direction Adjusted)</h4>
-                          <MatrixTable matrix={matrices.fcValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.fcValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.bmdValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.bmdValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.mergedValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.mergedValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
+                          <MatrixTable matrix={matrices.fcValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.fcValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.bmdValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.bmdValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.mergedValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.mergedValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
                         </div>
 
                         <div className="bg-emerald-50/20 p-8 rounded-[40px] border border-emerald-100/50">
                           <h4 className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.2em] mb-6 ml-2">Recurring Rank Matrices</h4>
-                          <MatrixTable matrix={matrices.filteredFcMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredFcMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredBmdMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredBmdMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredMergedMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredMergedMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
+                          <MatrixTable matrix={matrices.filteredFcMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredFcMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredBmdMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredBmdMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredMergedMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredMergedMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
                         </div>
 
                         <div className="bg-teal-50/20 p-8 rounded-[40px] border border-teal-100/50">
                           <h4 className="text-[10px] font-black text-teal-600 uppercase tracking-[0.2em] mb-6 ml-2">Recurring Value Matrices (Direction Adjusted)</h4>
-                          <MatrixTable matrix={matrices.filteredFcValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredFcValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredBmdValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredBmdValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredMergedValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
-                          <MatrixTable matrix={matrices.filteredMergedValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} expNameLength={expNameLength} />
+                          <MatrixTable matrix={matrices.filteredFcValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredFcValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredBmdValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredBmdValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredMergedValueMatrix} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
+                          <MatrixTable matrix={matrices.filteredMergedValueMatrixZero} species={selectedSpecies as Species} monochromeMode={monochromeMode} onGeneHover={handleGlobalGeneHover} />
                         </div>
                       </>
                     ) : <p className="text-center py-20 text-slate-300 font-black uppercase tracking-widest">Execute analysis to populate matrices.</p>}
@@ -2735,7 +2836,7 @@ Please structure your response as an "Executive Summary" with the following sect
                     {matrices ? (
                       <>
                         <div className="bg-white p-8 rounded-[40px] border border-slate-200 shadow-sm space-y-8">
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8">
                             <div className="space-y-4">
                               <div className="flex items-center gap-3 ml-1">
                                 <div className="w-8 h-8 bg-indigo-50 rounded-xl flex items-center justify-center">
@@ -2750,7 +2851,7 @@ Please structure your response as an "Executive Summary" with the following sect
                                   onChange={(e) => setGlobalExpCutHeight(parseFloat(e.target.value))}
                                   className="flex-1 accent-indigo-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
                                 />
-                                <span className="text-xs font-black text-slate-600 w-12 text-right font-mono">{globalExpCutHeight.toFixed(2)}</span>
+                                <input type="number" min="0" max="2" step="0.01" value={globalExpCutHeight} onChange={(e) => setGlobalExpCutHeight(parseFloat(e.target.value))} className="text-xs font-black text-slate-600 w-16 text-right font-mono bg-slate-50 border border-slate-200 rounded px-1"/>
                               </div>
                             </div>
 
@@ -2768,7 +2869,7 @@ Please structure your response as an "Executive Summary" with the following sect
                                   onChange={(e) => setHeatmapSettings(p => ({ ...p, dendroSize: parseInt(e.target.value) }))}
                                   className="flex-1 accent-emerald-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
                                 />
-                                <span className="text-xs font-black text-slate-600 w-12 text-right font-mono">{heatmapSettings.dendroSize}px</span>
+                                <input type="number" min="40" max="300" step="10" value={heatmapSettings.dendroSize} onChange={(e) => setHeatmapSettings(p => ({ ...p, dendroSize: parseInt(e.target.value) }))} className="text-xs font-black text-slate-600 w-16 text-right font-mono bg-slate-50 border border-slate-200 rounded px-1"/>
                               </div>
                             </div>
 
@@ -2786,7 +2887,7 @@ Please structure your response as an "Executive Summary" with the following sect
                                   onChange={(e) => setHeatmapSettings(p => ({ ...p, labelWidth: parseInt(e.target.value) }))}
                                   className="flex-1 accent-blue-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
                                 />
-                                <span className="text-xs font-black text-slate-600 w-12 text-right font-mono">{heatmapSettings.labelWidth}px</span>
+                                <input type="number" min="80" max="400" step="10" value={heatmapSettings.labelWidth} onChange={(e) => setHeatmapSettings(p => ({ ...p, labelWidth: parseInt(e.target.value) }))} className="text-xs font-black text-slate-600 w-16 text-right font-mono bg-slate-50 border border-slate-200 rounded px-1"/>
                               </div>
                             </div>
 
@@ -2804,7 +2905,58 @@ Please structure your response as an "Executive Summary" with the following sect
                                   onChange={(e) => setHeatmapSettings(p => ({ ...p, colLabelHeight: parseInt(e.target.value) }))}
                                   className="flex-1 accent-amber-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
                                 />
-                                <span className="text-xs font-black text-slate-600 w-12 text-right font-mono">{heatmapSettings.colLabelHeight}px</span>
+                                <input type="number" min="80" max="300" step="10" value={heatmapSettings.colLabelHeight} onChange={(e) => setHeatmapSettings(p => ({ ...p, colLabelHeight: parseInt(e.target.value) }))} className="text-xs font-black text-slate-600 w-16 text-right font-mono bg-slate-50 border border-slate-200 rounded px-1"/>
+                              </div>
+                            </div>
+
+                            <div className="space-y-4">
+                              <div className="flex items-center gap-3 ml-1">
+                                <div className="w-8 h-8 bg-rose-50 rounded-xl flex items-center justify-center">
+                                  <SlidersHorizontal className="w-4 h-4 text-rose-600" />
+                                </div>
+                                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Coloring Threshold</h3>
+                              </div>
+                              <div className="flex items-center gap-4">
+                                <input 
+                                  type="range" min="5" max="50" step="1"
+                                  value={heatmapSettings.colorThreshold}
+                                  onChange={(e) => setHeatmapSettings(p => ({ ...p, colorThreshold: parseInt(e.target.value) }))}
+                                  className="flex-1 accent-rose-600 h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer"
+                                />
+                                <input type="number" min="5" max="50" step="1" value={heatmapSettings.colorThreshold} onChange={(e) => setHeatmapSettings(p => ({ ...p, colorThreshold: parseInt(e.target.value) }))} className="text-xs font-black text-slate-600 w-16 text-right font-mono bg-slate-50 border border-slate-200 rounded px-1"/>
+                              </div>
+                            </div>
+
+                            <div className="space-y-4">
+                              <div className="flex items-center gap-3 ml-1">
+                                <div className="w-8 h-8 bg-violet-50 rounded-xl flex items-center justify-center">
+                                  <Eye className="w-4 h-4 text-violet-600" />
+                                </div>
+                                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Dendrograms</h3>
+                              </div>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setHeatmapSettings(p => ({ ...p, showXDendro: !p.showXDendro }))}
+                                  className={`flex-1 py-1 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all duration-200 border ${
+                                    heatmapSettings.showXDendro 
+                                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' 
+                                      : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {heatmapSettings.showXDendro ? 'X-Axis On' : 'X-Axis Off'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setHeatmapSettings(p => ({ ...p, showYDendro: !p.showYDendro }))}
+                                  className={`flex-1 py-1 px-3 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all duration-200 border ${
+                                    heatmapSettings.showYDendro 
+                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' 
+                                      : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {heatmapSettings.showYDendro ? 'Y-Axis On' : 'Y-Axis Off'}
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -2826,7 +2978,7 @@ Please structure your response as an "Executive Summary" with the following sect
                         onSettingsChange={setHeatmapSettings} 
                         experimentColorMap={experimentColorMap}
                         monochromeMode={monochromeMode}
-                        expNameLength={expNameLength}
+                        metric={distanceMetric}
                       />
                     ) : (
                       <div className="py-32 text-center space-y-6 bg-white rounded-[40px] border border-slate-200 shadow-sm">
@@ -2850,6 +3002,15 @@ Please structure your response as an "Executive Summary" with the following sect
                   </div>
                 )}
               </div>
+                ) : activeTab === 'consensus' ? (
+                  <ConsensusVisualizer
+                    rawData={rawData}
+                    mappings={mappings}
+                    selectedSpecies={selectedSpecies}
+                    fcThreshold={fcThreshold}
+                    monochromeMode={monochromeMode}
+                    distanceMetric={distanceMetric}
+                  />
                 ) : activeTab === 'linePlots' ? (
                   <div className="space-y-10">
                     <MatrixSelector 
@@ -2965,7 +3126,6 @@ Please structure your response as an "Executive Summary" with the following sect
                         onCutChange={v => setCutHeights(p => ({ ...p, [selectedMatrixKey]: v }))} 
                         experimentColorMap={experimentColorMap}
                         monochromeMode={monochromeMode}
-                        expNameLength={expNameLength}
                       />
                     ) : (
                       <div className="py-32 text-center space-y-6 bg-white rounded-[40px] border border-slate-200 shadow-sm">
@@ -3002,7 +3162,6 @@ Please structure your response as an "Executive Summary" with the following sect
                         onGeneHover={handleGlobalGeneHover} 
                         highlightedGene={searchQuery} 
                         monochromeMode={monochromeMode}
-                        expNameLength={expNameLength}
                       />
                     ) : (
                       <div className="py-32 text-center space-y-6 bg-white rounded-[40px] border border-slate-200 shadow-sm">
@@ -3038,7 +3197,6 @@ Please structure your response as an "Executive Summary" with the following sect
                         highlightedGene={searchQuery} 
                         experimentColorMap={experimentColorMap}
                         monochromeMode={monochromeMode}
-                        expNameLength={expNameLength}
                       />
                     ) : (
                       <div className="py-32 text-center space-y-6 bg-white rounded-[40px] border border-slate-200 shadow-sm">
@@ -3075,7 +3233,6 @@ Please structure your response as an "Executive Summary" with the following sect
                         highlightedGene={searchQuery} 
                         experimentColorMap={experimentColorMap}
                         monochromeMode={monochromeMode}
-                        expNameLength={expNameLength}
                       />
                     ) : (
                       <div className="py-32 text-center space-y-6 bg-white rounded-[40px] border border-slate-200 shadow-sm">

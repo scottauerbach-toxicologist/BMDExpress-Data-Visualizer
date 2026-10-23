@@ -30,4 +30,5 @@ export interface RankingParams {
   topN: number | 'All';
   mappings: ColumnMapping;
   species: Species;
+  fcThreshold?: number;
 }
